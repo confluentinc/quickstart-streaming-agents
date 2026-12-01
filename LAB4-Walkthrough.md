@@ -82,7 +82,7 @@ Confirm both models exist: `llm_textgen_model` and `llm_embedding_model`.
 
 ### How to manage Flink statements in this lab
 
-- **Keep streaming writers running while active:** Each `CREATE TABLE ... AS SELECT` statement is a streaming job. Note that `claims_to_investigate` uses `LIMIT 10` on a finite dataset and may transition to **Completed** once its sample is written.
+- **Keep streaming writers running while active:** Each `CREATE TABLE ... AS SELECT` statement is a streaming job. Note that `claims_to_investigate` uses `LIMIT 40` on a finite dataset and may transition to **Completed** once its sample is written.
 - **Stop read-only `SELECT` queries after inspection:** Interactive `SELECT` queries consume shared compute pool capacity while open. Click **Stop** on each `SELECT` cell once you verify its output.
 - **Keep `SET` and `CREATE TABLE` in the same cell:** In the Confluent Cloud Flink UI, `SET` cannot run as a standalone cell, so run `SET 'sql.state-ttl' = '14 d';` and the following `CREATE TABLE` statement together in the same cell (REST API and CLI users pass `'sql.state-ttl' = '14 d'` as a statement property).
 
@@ -90,7 +90,7 @@ Confirm both models exist: `llm_textgen_model` and `llm_embedding_model`.
 
 ## Understand the Synthetic Dataset
 
-During deployment, the Lab 4 data generator publishes a finite backfill of **33,984** (`~34,000`) synthetic claims across **8 Florida cities** into `claims`. Meanwhile, `fema_policies_vectordb` is a pre-populated external table containing FEMA Individual Assistance Program and Policy Guide (IAPPG) policy chunks and embeddings.
+During deployment, the Lab 4 data generator publishes a finite backfill of **33,990** (`~34,000`) synthetic claims across **8 Florida cities** into `claims`. Meanwhile, `fema_policies_vectordb` is a pre-populated external table containing FEMA Individual Assistance Program and Policy Guide (IAPPG) policy chunks and embeddings.
 
 - **Timestamp rebasing:** The generator rebases `claim_timestamp` across the **trailing 14 days** up to deployment time so time-windowed Flink queries run immediately. Other fields (`disaster_date`, `assessment_date`, and Hurricane Helene references) remain static synthetic context and do not imply a storm occurred 14 days ago.
 - **City-level pattern:** Seven cities follow a post-disaster exponential decay across the 14 days. **Naples** follows the same decay for 12 days before surging during the **final 2 days (Days 13–14)** with claims containing ineligible expenses, policy violations, and fraud indicators.
@@ -236,7 +236,7 @@ Stop the `SELECT` query after verifying.
 
 #### 2a. Shortlist claims from the anomaly window
 
-`claims_to_investigate` joins claims to their city’s flagged six-hour window and selects **up to 10 claims with narratives**. The limit bounds inference costs; there is no guaranteed row order. A verified AWS run found **6 matching claims**, so fewer than 10 rows is normal. This is a bounded workshop sample.
+`claims_to_investigate` joins claims to their city’s flagged six-hour window and selects **up to 40 claims with narratives**. The limit bounds inference costs; there is no guaranteed row order. A verified AWS run found **6 matching claims**, so fewer than 40 rows is normal. This is a bounded workshop sample.
 
 Run this writer statement:
 
@@ -271,7 +271,7 @@ INNER JOIN claims_anomalies_by_city a
     AND c.claim_timestamp >= a.window_time - INTERVAL '6' HOUR
     AND c.claim_timestamp <= a.window_time
 WHERE c.claim_narrative <> ''
-LIMIT 10;
+LIMIT 40;
 ```
 
 #### Checkpoint: Inspect the shortlisted claims
@@ -538,6 +538,81 @@ SELECT claim_id, issues_found, policy_basis, raw_response FROM claims_reviewed W
 Stop your open `SELECT` queries once you finish inspecting the results.
 
 ---
+
+### 5. (BONUS) Stream Everything to Microsoft Fabric with Tableflow (Azure only)
+
+Confluent Tableflow turns Kafka topics into Iceberg tables in Azure Data Lake Storage Gen2 and keeps them current. Microsoft Fabric reads those tables through OneLake shortcuts, so analysts can query the raw claims, the anomalies, and the agent verdicts without building pipelines.
+
+> [!NOTE]
+> Tableflow does not write to OneLake directly quite yet, but it is on the near-term roadmap. The currently supported path is Tableflow to ADLS Gen2 via **Iceberg** tables, then a OneLake shortcut in Fabric.
+
+**Prerequisites:**
+- A Fabric capacity (trial works for SQL; the data agent needs paid F2 or higher) in the same Azure region as your Confluent cluster.
+- `az login` as an Entra user that can create role assignments (Owner on the subscription) and register service principals in the tenant. A guest (`#EXT#`) account usually cannot.
+- Subscription ID and tenant ID (`az account show`).
+
+#### 5a. Enable Tableflow
+
+Tableflow is off by default. Enable it with:
+
+```bash
+cd terraform/lab4-tableflow-fabric
+terraform init
+terraform apply \
+  -var enable_tableflow_fabric=true \
+  -var azure_subscription_id=<subscription-id> \
+  -var azure_tenant_id=<tenant-id>
+```
+
+This creates the storage account, the Confluent provider integration, access for Confluent's service principal, a Tableflow-scoped API key (Tableflow rejects Kafka and Cloud keys), and Tableflow on `claims`. Allow a few minutes for role propagation.
+
+`claims_anomalies_by_city` and `claims_reviewed` are created in the Flink UI (steps 1 and 4), and Tableflow can only be enabled on topics that exist. After those tables exist, enable them too:
+
+```bash
+terraform apply \
+  -var enable_tableflow_fabric=true \
+  -var azure_subscription_id=<subscription-id> \
+  -var azure_tenant_id=<tenant-id> \
+  -var 'tableflow_topics={claims=true,claims_anomalies_by_city=true,claims_reviewed=true}'
+```
+
+In the Confluent Cloud topic page, confirm the Tableflow card shows **Syncing** and **Iceberg**.
+
+#### 5b. Create OneLake shortcuts in Fabric
+
+For each of the three topics:
+
+1. Open your Fabric workspace and lakehouse. Right-click **Tables**, then **New table shortcut**.
+2. Choose **Azure Data Lake Storage Gen2** and connect to the storage account from `terraform output storage_account_name`.
+3. Browse the `tableflow` container to the topic's `<topic-uuid>` folder. The path is on the topic's Tableflow card.
+4. Name the shortcut after the topic (`claims`, `claims_anomalies_by_city`, `claims_reviewed`).
+
+The identity you connect with needs **Storage Blob Data Reader** on the storage account. Owner does not grant blob data access. Add it with:
+
+```bash
+az role assignment create --assignee <your-user-upn> \
+  --role "Storage Blob Data Reader" \
+  --scope $(az storage account show -n <storage-account> --query id -o tsv)
+```
+
+The Fabric region must match the storage account region (`terraform output azure_region`).
+
+Create the shortcut in the **Lakehouse** view, not the SQL analytics endpoint. Pick the `<topic-uuid>` folder that contains `data/` and `metadata/`, and rename the shortcut after the topic. Verify in the SQL analytics endpoint:
+
+```sql
+SELECT COUNT(*) FROM dbo.claims;
+```
+
+#### 5c. Ask questions with a Fabric data agent
+
+Follow [FABRIC-DATA-AGENT.md](./assets/lab4/FABRIC-DATA-AGENT.md), then ask:
+
+- How many claims got each verdict, and what's the dollar total per verdict?
+- What are the most common issues in denied claims?
+- Which cities had the biggest spike in claim dollars, and how much of that (count and $) was flagged for denial?
+
+> [!WARNING]
+> The Fabric SQL endpoint cannot read Tableflow's `$$`-prefixed Kafka metadata columns (for example `$$offset`). Tested 2026-11-10: `SELECT *` and `SELECT [$$offset]` both fail with Msg 24843. Always list business columns. Spark notebooks are not affected.
 
 ## Lab Completion Checklist
 
