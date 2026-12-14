@@ -1,109 +1,54 @@
-# Lab 4: Public Sector Disaster Claim Screening Using Confluent Intelligence
+# Lab 4: Screen Disaster Claims Using Confluent Intelligence
+
+Screen synthetic FEMA claims with [Confluent Intelligence](https://www.confluent.io/product/confluent-intelligence/) using surge detection, vector search, and a Flink SQL agent.
 
 ![FEMA Fraud Detection](./assets/lab4/lab4-architecture.png)
 
-Use [Confluent Intelligence](https://www.confluent.io/product/confluent-intelligence/) to screen synthetic FEMA Individuals and Households Program (IHP) applications. Detect city-level surges in claim dollars, retrieve policy passages with vector search, and ask a Flink SQL agent to review a sample of individual claims.
-
-The output is a proposed review of each sampled claim. Use the retrieved passages and original claim to assess the agent’s reasoning.
-
----
+> [!TIP]
+> Already deployed Lab 4? Skip to [Open the Flink Workspace](#2-open-the-flink-workspace).
 
 ## Prerequisites
 
-> [!TIP]
-> **Already deployed?** If you are in an instructor-led workshop or already ran `uv run deploy` for Lab 4, skip to [Open the Flink Workspace and Verify Resources](#open-the-flink-workspace-and-verify-resources).
+Install the [local dependencies](./LAB1-Walkthrough.md#install-local-dependencies) if this is your first lab.
 
-### Local dependencies
+## 1. Deploy Lab 4
 
-**macOS:**
-
-```bash
-brew install uv git python && brew tap hashicorp/tap && brew install hashicorp/tap/terraform && brew install --cask confluent-cli
-```
-
-**Windows:**
-
-```powershell
-winget install astral-sh.uv Git.Git Hashicorp.Terraform ConfluentInc.Confluent-CLI Python.Python
-```
-
-### API keys and model access
-
-> [!NOTE]
-> Credentials are provided for you in instructor-led workshops.
-
-- **Default LLM access (no keys required):** `uv run deploy` configures **CSP Hosted model inference** by default (AWS: Claude Sonnet 4.6 and Titan Text Embeddings v2; Azure: GPT-5.4 mini and text-embedding-3-small) without external cloud or LLM API keys.
-
----
-
-## Deploy Lab 4
-
-Clone the repository if needed:
+Clone if needed:
 
 ```bash
 git clone https://github.com/confluentinc/quickstart-streaming-agents.git
 cd quickstart-streaming-agents
 ```
 
-Run the deployment script and select **Lab 4: FEMA Fraud Detection**:
+Deploy, select **Lab 4: FEMA Fraud Detection**, and enter your Confluent Cloud credentials:
 
 ```bash
 uv run deploy
 ```
 
-The script also prompts for your Confluent Cloud credentials.
+## 2. Open the Flink Workspace
 
----
-
-## Open the Flink Workspace and Verify Resources
-
-1. Generate the core deployment summary to view your Confluent Cloud selector names and IDs:
+In your terminal, look up the resources for this deployment.
 
 ```bash
 uv run deployment-summary core
 ```
 
-2. Open the [Confluent Cloud Flink UI](https://confluent.cloud/go/flink) and select the **Environment**, **Database (Kafka cluster)**, and **Compute Pool** shown in your `uv run deployment-summary core` output.
-3. In a SQL cell, verify the provisioned base tables:
+Open the [SQL Workspace](https://confluent.cloud/go/flink) and select that catalog (**Environment**), database (**Kafka cluster**), and **Compute Pool**. Run each check in its own cell to confirm `claims`, `fema_policies_vectordb`, `llm_textgen_model`, and `llm_embedding_model` exist:
 
 ```sql
 SHOW TABLES;
 ```
 
-Confirm both tables exist: `claims` and `fema_policies_vectordb`.
-
-4. In another SQL cell, verify the AI models:
-
 ```sql
 SHOW MODELS;
 ```
 
-Confirm both models exist: `llm_textgen_model` and `llm_embedding_model`.
+Run each block in its own cell, keeping `SET` with the following query. Leave writers running until the end of the lab. Stop each preview after you inspect it.
 
-### How to manage Flink statements in this lab
+## 3. Visualize Claim Dollars by City
 
-- **Keep streaming writers running while active:** Each `CREATE TABLE ... AS SELECT` statement is a streaming job. Note that `claims_to_investigate` uses `LIMIT 10` on a finite dataset and may transition to **Completed** once its sample is written.
-- **Stop read-only `SELECT` queries after inspection:** Interactive `SELECT` queries consume shared compute pool capacity while open. Click **Stop** on each `SELECT` cell once you verify its output.
-- **Keep `SET` and `CREATE TABLE` in the same cell:** In the Confluent Cloud Flink UI, `SET` cannot run as a standalone cell, so run `SET 'sql.state-ttl' = '14 d';` and the following `CREATE TABLE` statement together in the same cell (REST API and CLI users pass `'sql.state-ttl' = '14 d'` as a statement property).
-
----
-
-## Understand the Synthetic Dataset
-
-During deployment, the Lab 4 data generator publishes a finite backfill of **33,984** (`~34,000`) synthetic claims across **8 Florida cities** into `claims`. Meanwhile, `fema_policies_vectordb` is a pre-populated external table containing FEMA Individual Assistance Program and Policy Guide (IAPPG) policy chunks and embeddings.
-
-- **Timestamp rebasing:** The generator rebases `claim_timestamp` across the **trailing 14 days** up to deployment time so time-windowed Flink queries run immediately. Other fields (`disaster_date`, `assessment_date`, and Hurricane Helene references) remain static synthetic context and do not imply a storm occurred 14 days ago.
-- **City-level pattern:** Seven cities follow a post-disaster exponential decay across the 14 days. **Naples** follows the same decay for 12 days before surging during the **final 2 days (Days 13–14)** with claims containing ineligible expenses, policy violations, and fraud indicators.
-
----
-
-## Use Case Walkthrough
-
-### Step 0: Visualize Claim Volume and Dollars by City
-
-Aggregate `claims` into **1-hour tumbling windows** to compare the 14-day city trends in the [Flink UI](https://confluent.cloud/go/flink).
-
-Run this query for all cities except Naples:
+Deployment loads 14 days of synthetic claims across eight Florida cities. Run the first query for the seven baseline cities and the second for Naples.
 
 ```sql
 SELECT
@@ -118,8 +63,6 @@ WHERE city <> 'Naples'
 GROUP BY window_start, window_end, city;
 ```
 
-In a second cell, query Naples alone:
-
 ```sql
 SELECT
     window_start,
@@ -132,30 +75,15 @@ WHERE city = 'Naples'
 GROUP BY window_start, window_end;
 ```
 
-Click **Switch to Time Series** in each result pane. Set the time axis to `window_start`, the value to `total_claims_amount`, and group the first chart by `city`. Zoom to the final two days to inspect the Naples surge. The one-hour charts show detail; the six-hour detector below uses a smoother baseline.
+Switch each result to **Time series view**. Use `window_start` for the time axis and `total_claims_amount` for the value. Compare the end of each chart, then stop both previews.
 
-<img src="./assets/lab4/switch_to_time_series.png" width="40%" alt="Switch to Time Series view" />
+| Seven baseline cities | Naples |
+| --- | --- |
+| ![Claim dollars fall through the end of the baseline period](./assets/lab4/baseline-by-city.png) | ![Naples claim dollars rise sharply in the final two days](./assets/lab4/naples-hourly.png) |
 
-![All regions vs anomaly region](./assets/lab4/all_regions_vs_anomaly_region.png)
+## 4. Detect City-Level Claim Spikes
 
-*Illustrative output: Seven cities decaying steadily versus the late surge in Naples.*
-
-Stop both `SELECT` queries when finished.
-
----
-
-### Step 1: Detect City-Level Claim Spikes Using `ML_DETECT_ANOMALIES`
-
-The automated detector aggregates claims into **6-hour tumbling windows** per city and runs `ML_DETECT_ANOMALIES` over summed claim dollars (`SUM(claim_amount)` as `total_claim_amount`) rather than claim count alone.
-
-Key settings:
-- **`minTrainingSize: 8`** requires 8 six-hour windows (**2 days of event-time history**) per city before scoring. Because `claims` already holds a 14-day event-time backfill, Flink can process that history without a two-day wall-clock wait.
-- **`maxTrainingSize: 50`** limits the training history to 50 windows per city.
-- **`confidencePercentage: 95.0`** and **`enableStl: FALSE`** flag windows where `total_claim_amount` exceeds the 95% confidence upper bound without seasonal decomposition.
-
-See the [anomaly detection guide](https://docs.confluent.io/cloud/current/ai/builtin-functions/detect-anomalies.html) and [Flink SQL `ML_DETECT_ANOMALIES` reference](https://docs.confluent.io/cloud/current/flink/reference/functions/model-inference-functions.html#flink-sql-ml-anomaly-detect-function).
-
-Run this writer statement:
+Start `claims_anomalies_by_city` to score 6-hour windows with `ML_DETECT_ANOMALIES` (**keep running**):
 
 ```sql
 SET 'sql.state-ttl' = '14 d';
@@ -216,29 +144,17 @@ WHERE anomaly_result.is_anomaly = true
   AND total_claim_amount > anomaly_result.upper_bound;
 ```
 
-#### Checkpoint: Inspect detected anomaly windows
-
-In a separate cell, query the anomaly table:
+Preview `claims_anomalies_by_city` in a new cell, confirm Naples windows exceed `upper_bound`, then **stop the preview**:
 
 ```sql
 SELECT * FROM claims_anomalies_by_city;
 ```
 
-Confirm that at least one Naples window appears where `total_claim_amount` exceeds `upper_bound` (exact window counts can vary slightly with timestamp alignment):
+![Naples anomaly window in the live results](./assets/lab4/claim-spike.png)
 
-![claims_anomalies_by_city](./assets/lab4/claims_anomalies_by_city.png)
+## 5. Shortlist Narrative Claims
 
-Stop the `SELECT` query after verifying.
-
----
-
-### Step 2: Isolate Narrative Claims and Retrieve FEMA Policy Context
-
-#### 2a. Shortlist claims from the anomaly window
-
-`claims_to_investigate` joins claims to their city’s flagged six-hour window and selects **up to 10 claims with narratives**. The limit bounds inference costs; there is no guaranteed row order. A verified AWS run found **6 matching claims**, so fewer than 10 rows is normal. This is a bounded workshop sample.
-
-Run this writer statement:
+Start `claims_to_investigate` to sample up to 10 narrative claims from flagged windows (**keep running**; fewer than 10 is normal):
 
 ```sql
 SET 'sql.state-ttl' = '14 d';
@@ -274,23 +190,17 @@ WHERE c.claim_narrative <> ''
 LIMIT 10;
 ```
 
-#### Checkpoint: Inspect the shortlisted claims
-
-Query the shortlisted claims in a separate cell:
+Preview `claims_to_investigate` in a new cell, then **stop the preview**:
 
 ```sql
 SELECT claim_id, city, claim_amount, claim_narrative FROM claims_to_investigate;
 ```
 
-![claims_to_investigate](./assets/lab4/claims_to_investigate.png)
+![Shortlisted claims with amounts and narratives](./assets/lab4/shortlisted-claims.png)
 
-Stop the `SELECT` query once rows appear.
+## 6. Retrieve FEMA Policy Context
 
-#### 2b. Retrieve FEMA policy context with vector search
-
-`claims_to_investigate_with_policies` embeds each narrative and retrieves the three closest FEMA policy passages with their source metadata and similarity scores.
-
-Run this writer statement:
+Start `claims_to_investigate_with_policies` to embed narratives and retrieve the top three policy matches (**keep running**):
 
 ```sql
 SET 'sql.state-ttl' = '14 d';
@@ -356,25 +266,17 @@ SET 'sql.state-ttl' = '14 d';
   ) vs;
 ```
 
-#### Checkpoint: Inspect retrieved policy chunks
-
-Verify that policy metadata and chunks are populated for each shortlisted claim:
+Preview `claims_to_investigate_with_policies` in a new cell to verify policy columns, then **stop the preview**:
 
 ```sql
 SELECT claim_id, policy_title_1, policy_section_1, policy_score_1, policy_chunk_1 FROM claims_to_investigate_with_policies;
 ```
 
-![claims_to_investigate_with_policies](./assets/lab4/claims_to_investigate_with_policies.png)
+![Retrieved FEMA policy references for shortlisted claims](./assets/lab4/policy-passage.png)
 
-Stop the `SELECT` query after verifying.
+## 7. Create the Screening Agent
 
----
-
-### Step 3: Define the Claim Screening Agent
-
-The agent compares claim and insurance amounts, checks narrative consistency and cites retrieved policy passages. Its prompt specifies a nine-point checklist and four output labels for parsing. See the [CREATE AGENT documentation](https://docs.confluent.io/cloud/current/flink/reference/statements/create-agent.html).
-
-Run this statement in a new cell:
+Register `claims_fraud_investigation_agent`:
 
 ```sql
 CREATE AGENT `claims_fraud_investigation_agent`
@@ -433,13 +335,9 @@ WITH (
 );
 ```
 
----
+## 8. Run the Agent and Review Verdicts
 
-### Step 4: Run the Agent on Shortlisted Claims
-
-Invoke the agent on the policy-enriched shortlist and parse its labeled response into columns, retaining `raw_response` for inspection. See the [`AI_RUN_AGENT` documentation](https://docs.confluent.io/cloud/current/flink/reference/functions/model-inference-functions.html#flink-sql-ai-run-agent-function).
-
-Run this writer statement:
+Start `claims_reviewed` (**keep running**):
 
 ```sql
 SET 'sql.state-ttl' = '14 d';
@@ -493,128 +391,26 @@ LATERAL TABLE(AI_RUN_AGENT(
 ));
 ```
 
-#### Checkpoint: Inspect verdicts and summaries
-
-LLM inference runs asynchronously per row. Query `claims_reviewed` to view the results as they arrive:
+Preview `claims_reviewed` in a new cell to read a verdict and summary, then **stop the preview**:
 
 ```sql
 SELECT claim_id, verdict, summary FROM claims_reviewed;
 ```
 
-The verified AWS sample produced four `APPROVE_PARTIAL` and two `DENY_INELIGIBLE` verdicts. Outputs can vary by model and run:
+![Screening verdicts and summaries from this workshop run](./assets/lab4/screened-claims.png)
 
-![Illustrative output from an earlier run](./assets/lab4/claims_reviewed.png)
+## 9. Clean Up
 
-*This earlier screenshot shows different rows and verdicts. Your sample may contain fewer rows. Click a truncated cell to read its full text.*
+In the [SQL Workspace](https://confluent.cloud/go/flink), **Stop** any open `SELECT` previews and the four Lab 4 writer statements (`claims_anomalies_by_city`, `claims_to_investigate`, `claims_to_investigate_with_policies`, `claims_reviewed`).
 
-#### Validate parsed agent fields
-
-A **Running** statement status does not guarantee every LLM response matched the regex headers. Run this validation query once `claims_reviewed` populates:
-
-```sql
-SELECT claim_id, verdict, raw_response
-FROM claims_reviewed
-WHERE verdict IS NULL
-   OR verdict NOT IN ('APPROVE', 'APPROVE_PARTIAL', 'REQUEST_DOCS', 'DENY_INELIGIBLE', 'DENY_FRAUD')
-   OR COALESCE(TRIM(summary), '') = ''
-   OR COALESCE(TRIM(issues_found), '') = ''
-   OR COALESCE(TRIM(policy_basis), '') = '';
-```
-
-- **Expected result:** **0 rows**, confirming every row has a valid verdict code and non-empty parsed fields.
-- **If rows appear:** Inspect `raw_response` for that `claim_id` to see how the model output deviated from the prompt format.
-
-#### Worked example: Inspecting claim `34102-03732`
-
-Inspect synthetic claim `34102-03732` (Sarah Williams):
-
-```sql
-SELECT claim_id, issues_found, policy_basis, raw_response FROM claims_reviewed WHERE claim_id = '34102-03732';
-```
-
-
-*Observed synthetic example (`34102-03732`): The applicant claimed `$93,000` (`$75,000` pool damage + `$18,000` roof damage); the agent flagged the `$75,000` pool expense as ineligible (`$93,000 - $75,000 = $18,000`) and proposed `APPROVE_PARTIAL` for the remaining `$18,000`. This illustrates agent output on synthetic data, not an independent legal adjudication of FEMA eligibility.*
-
-Stop your open `SELECT` queries once you finish inspecting the results.
-
----
-
-## Lab Completion Checklist
-
-- [ ] `claims_anomalies_by_city` is **Running** and outputs at least one Naples anomaly row (`total_claim_amount > upper_bound`).
-- [ ] `claims_to_investigate` is **Running** (or **Completed** after reaching its finite limit) and contains up to 10 shortlisted narrative claims (6 in the verified AWS run).
-- [ ] `claims_to_investigate_with_policies` is **Running** and populates `policy_title_1`, `policy_section_1`, `policy_score_1`, and `policy_chunk_1`.
-- [ ] `claims_reviewed` is **Running** and populates `verdict`, `summary`, `issues_found`, `policy_basis`, and `raw_response`, with the validation query returning 0 rows.
-
----
-
-## Troubleshooting
-
-<details>
-<summary>Click to expand troubleshooting checks</summary>
-
-### 1. Check base tables and Terraform outputs
-
-Only `claims` and `fema_policies_vectordb` are provisioned by Terraform; all downstream tables are created in the Flink UI.
-
-Verify `claims` holds its finite backfill (`33,984` rows, or `~34,000`), then stop the query:
-
-```sql
-SELECT COUNT(*) FROM claims;
-```
-
-Check the Lab 4 Terraform outputs from your terminal:
-
-```bash
-terraform -chdir=terraform/lab4-pubsec-fraud-agents output
-```
-
-Confirm that `claims_table_statement_id`, `claims_table_name`, and `lab4_deployment_status` are present.
-
-### 2. Table or Agent already exists (or does not exist)
-
-- **`Table '...' does not exist`:** Confirm the upstream `CREATE TABLE` statement was executed in the same environment/database and is running (or completed for `claims_to_investigate`).
-- **`Table '...' already exists` or `Agent '...' already exists`:** Do not drop `claims` or `fema_policies_vectordb` or blindly re-run `CREATE TABLE`. Check **Statements** in the Flink UI—existing table data remains retained in Kafka, so you can resume or query existing tables directly.
-
-### 3. Compute pool exhausted or statements stuck in `PENDING`
-
-- Open **Statements** in the Flink UI and **Stop** any open `SELECT` queries from earlier steps or labs.
-- Do not alter `ML_DETECT_ANOMALIES` parameters or model definitions to work around compute pool capacity.
-
-### 4. Model inference errors on `claims_to_investigate_with_policies` or `claims_reviewed`
-
-- Check the statement's **Exceptions** tab in the Flink UI and run `SHOW MODELS;` to confirm `llm_embedding_model` and `llm_textgen_model` exist.
-- **Default CSP Hosted models:** No external LLM keys are used; if you hit regional quota or throttling errors, wait briefly or contact your instructor.
-- **Your own AWS Bedrock or Azure OpenAI keys:** Verify the cloud credentials or endpoint provided during `uv run deploy`.
-
-### 5. Resuming work vs. resetting data
-
-Resume existing statements to continue with retained data; do not re-publish as a routine recovery step. `uv run lab4_datagen` deletes retained records from `claims`, `claims_anomalies_by_city`, `claims_to_investigate`, `claims_to_investigate_with_policies`, and `claims_reviewed`. It does not reset the state already held by Flink jobs. For a deliberate clean repeat, save needed results, stop the affected statements, and coordinate the input and state reset with your instructor.
-
-</details>
-
----
-
-## Clean Up
-
-### Routine per-lab finish (keep your environment for other labs)
-
-1. In the Flink UI, **Stop** your open `SELECT` queries and Lab 4 `CREATE TABLE` writer statements to free compute pool capacity.
-2. Leave the tables and agent in place (stopping statements halts compute but leaves existing table data intact).
-
-### Full environment teardown (only after finishing all labs)
-
-> [!WARNING]
-> `uv run destroy` tears down **all 4 labs and shared core Confluent Cloud infrastructure**. Run this command **only** after finishing all labs in this environment.
+Only after finishing all labs, destroy all 4 labs and shared Confluent Cloud infrastructure:
 
 ```bash
 uv run destroy
 ```
 
----
-
 ## Navigation
 
-- **← Back to Overview**: [Main README](./README.md)
-- **← Previous Lab**: [Lab3: Agentic Fleet Management](./LAB3-Walkthrough.md)
-- **🧹 Cleanup**: [Cleanup Instructions](./README.md#cleanup)
+- [Back to overview](./README.md)
+- [Previous: Lab 3 — Agentic Fleet Management](./LAB3-Walkthrough.md)
+- [Full quickstart cleanup](./README.md#cleanup)

@@ -76,11 +76,12 @@ AZURE_REGIONS = [
     "centralindia",
 ]
 
-# Labs whose walkthrough has the user start a data generator right after deploy.
-# Lab 2 (interactive publish_queries) and Lab 4 (Terraform publishes claims) have none.
+# Labs whose data generator deploy starts in the background after Terraform.
+# Lab 1's replay is paced over ~20 minutes, so it can't run inside terraform apply.
+# Lab 2 has no generator (interactive publish_queries); Labs 3 and 4 publish
+# their data from Terraform.
 LAB_DATAGENS = {
     "lab1-tool-calling": ("Lab 1", "lab1_datagen"),
-    "lab3-agentic-fleet-management": ("Lab 3", "lab3_datagen"),
 }
 
 # Module-level buffer for Plan B fallback when set_key() fails on Windows
@@ -208,7 +209,7 @@ def _start_datagen(root: Path, script: str) -> None:
     log.parent.mkdir(exist_ok=True)
     with open(log, "a", encoding="utf-8") as out:
         proc = subprocess.Popen(
-            ["uv", "run", script, "--local"],
+            ["uv", "run", script],
             cwd=root,
             stdin=subprocess.DEVNULL,
             stdout=out,
@@ -225,15 +226,26 @@ def _start_datagen(root: Path, script: str) -> None:
     )
 
 
-def offer_datagens(root: Path, envs_to_deploy: list) -> None:
-    """Print each deployed lab's datagen command and offer to start it now."""
+def start_datagens(root: Path, envs_to_deploy: list, env_id: str) -> None:
+    """Start each deployed lab's data generator in the background, once per environment.
+
+    A marker in logs/ records the Confluent environment each generator last ran for,
+    so re-running deploy against the same environment does not replay the data again.
+    """
     for env, (lab, script) in LAB_DATAGENS.items():
         if env not in envs_to_deploy:
             continue
-        print(f"\nNext step for {lab}: uv run {script} --local")
-        answer = input(f"Start {lab} data generator in the background now? (Y/n): ")
-        if answer.strip().lower() in ("", "y", "yes"):
-            _start_datagen(root, script)
+        marker = root / "logs" / f"{script}.env"
+        if env_id and marker.exists() and marker.read_text().strip() == env_id:
+            print(
+                f"\n{lab} data generator already ran for {env_id}; not starting it again."
+                f" To replay deliberately: uv run {script}"
+            )
+            continue
+        print(f"\nStarting {lab} data generator (uv run {script})")
+        _start_datagen(root, script)
+        if env_id:
+            marker.write_text(env_id + "\n", encoding="utf-8")
 
 
 def main():
@@ -934,6 +946,7 @@ def main():
     print("\n✓ All deployments completed successfully!")
 
     # Display the environment name, direct Flink URL, and generate MCP config
+    env_id = ""
     core_state_path = root / "terraform" / "core" / "terraform.tfstate"
     if core_state_path.exists():
         if args.automated:
@@ -954,7 +967,7 @@ def main():
                 print(f"\n⚠ Could not read Terraform outputs: {e}")
 
     if not args.automated and not args.testing:
-        offer_datagens(root, envs_to_deploy)
+        start_datagens(root, envs_to_deploy, env_id)
 
 
 if __name__ == "__main__":
