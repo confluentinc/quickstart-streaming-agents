@@ -2,8 +2,7 @@
 """
 CLI-based Lab3 ride requests data publisher for quickstart-streaming-agents.
 
-Publishes pre-generated JSONL ride request data to eliminate ShadowTraffic/Docker
-dependencies for workshop participants.
+Publishes pre-generated JSONL ride request data for workshop participants.
 
 Decodes captured Avro bytes and re-serializes using AvroSerializer so that
 schemas are properly registered in the user's Schema Registry. Timestamps
@@ -64,7 +63,7 @@ from .common.terraform import (
 from .common.logging_utils import setup_logging
 
 
-# Avro schema for ride_requests value (matches ShadowTraffic avroSchemaHint)
+# Avro schema for ride_requests value (matches the ride_requests topic schema)
 VALUE_SCHEMA_STR = json.dumps(
     {
         "type": "record",

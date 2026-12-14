@@ -5,7 +5,7 @@ Build a price-matching pipeline in Confluent Cloud for Apache Flink. Flink joins
 ![Architecture Diagram](./assets/lab1/lab1-architecture.png)
 
 > [!TIP]
-> **Already deployed Lab 1?** Skip to [Getting Started](#getting-started). If its data generator is already running, do not start another copy.
+> **Already deployed Lab 1?** Skip to [Getting Started](#getting-started). Deployment already started its data generator; do not start another copy.
 
 ## Prerequisites
 
@@ -105,18 +105,12 @@ SELECT
       ) as response;
 ```
 
-## 2. Generate Data
+## 2. Data generation
 
-If the generator is not already running, start it in your terminal:
-
-```bash
-uv run lab1_datagen --local
-```
-
-Leave the terminal open and continue. The replay publishes 50 `customers`, 17 `products` priced from $5 to $365, and 10 `orders` at two-minute intervals, then exits. The full replay takes about 20 minutes, and you can inspect partial results as they arrive.
+`uv run deploy` starts the data generator in the background (log: `logs/lab1_datagen.log`), so there is nothing to run here. The replay publishes 50 `customers`, 17 `products` priced from $5 to $365, and 10 `orders` at two-minute intervals, then exits. The full replay takes about 20 minutes, and you can inspect partial results as they arrive.
 
 > [!IMPORTANT]
-> Starting this command again purges the three input topics and reuses the same record IDs. It does not clear existing Flink join state or downstream results. Do not restart it while the price-match job is active; doing so can repeat evaluations and emails. See [Restarting safely](#restarting-safely).
+> Do not start the generator again yourself. A new run purges the three input topics and reuses the same record IDs. It does not clear existing Flink join state or downstream results. Do not restart it while the price-match job is active; doing so can repeat evaluations and emails. See [Restarting safely](#restarting-safely).
 
 ## 3. Create `enriched_orders` table for the agent to use
 

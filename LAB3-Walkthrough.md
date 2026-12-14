@@ -57,16 +57,12 @@ Deploy and select **Lab3**:
 uv run deploy
 ```
 
-### Load `ride_requests` data
+### `ride_requests` data
 
-Run the local replay publisher once:
+Deployment loads this data for you as its final Terraform step; there is nothing to run.
 
-```bash
-uv run lab3_datagen --local
-```
-
-- **How `--local` works:** It purges `ride_requests`, replays about 24 hours of historical ride requests (30,729 records in the audited dataset), advances the event-time watermark, and then exits. You do **not** wait 24 wall-clock hours.
-- **Do not re-run casually:** Because `--local` purges `ride_requests` before replaying, re-running it while downstream agents are active can re-trigger dispatches. To resume normal work, reuse your existing Flink tables and statements. If you ever need a full state reset, stop the three Lab 3 continuous writers (`completed_actions`, `anomalies_enriched`, `anomalies_per_zone`) first and check with your instructor.
+- **How the replay works:** It purges `ride_requests`, replays about 24 hours of historical ride requests (30,729 records in the audited dataset), advances the event-time watermark, and then exits. You do **not** wait 24 wall-clock hours.
+- **Do not re-run it:** Because `uv run lab3_datagen` purges `ride_requests` before replaying, re-running it while downstream agents are active can re-trigger dispatches. To resume normal work, reuse your existing Flink tables and statements. If you ever need a full state reset, stop the three Lab 3 continuous writers (`completed_actions`, `anomalies_enriched`, `anomalies_per_zone`) first and check with your instructor.
 
 ## Walkthrough
 
@@ -487,7 +483,7 @@ Once you have verified `completed_actions`, **stop** your preview `SELECT` queri
 <summary>Click to expand</summary>
 
 - **No rows appearing or query stuck in `PENDING` / `POOL_EXHAUSTED`?**
-  - Check **Flink Statements → Exceptions / Activity** and your compute pool capacity. Stop any finished or unused `SELECT` preview queries so the three continuous `CREATE TABLE` jobs have CFU slots. Also ensure `uv run lab3_datagen --local` ran once.
+  - Check **Flink Statements → Exceptions / Activity** and your compute pool capacity. Stop any finished or unused `SELECT` preview queries so the three continuous `CREATE TABLE` jobs have CFU slots. Also check that `ride_requests` has data; if it is empty, run `uv run lab3_datagen` once.
 - **Error on Query #1:** `The window function requires the timecol is a time attribute type, but is TIMESTAMP_WITH_LOCAL_TIME_ZONE(3).`
   - Happens if `ride_requests` was recreated without a watermark definition. Restore the watermark and retry:
 ```sql no-parse

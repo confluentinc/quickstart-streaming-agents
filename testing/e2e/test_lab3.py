@@ -192,7 +192,7 @@ class TestLab3FleetManagement:
             # start_new_session detaches the wrapper + its publish child into
             # their own process group so we can take both down with killpg.
             proc = subprocess.Popen(
-                ["uv", "run", "lab3_datagen", "--local"],
+                ["uv", "run", "lab3_datagen"],
                 cwd=PROJECT_ROOT,
                 start_new_session=True,
             )

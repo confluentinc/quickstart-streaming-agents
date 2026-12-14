@@ -200,7 +200,7 @@ class TestLab1PriceMatch:
             # start_new_session detaches the wrapper + its publish_lab1_data child
             # into their own process group so we can take both down with killpg.
             proc = subprocess.Popen(
-                ["uv", "run", "lab1_datagen", "--local", "--interval", "0"],
+                ["uv", "run", "lab1_datagen", "--interval", "0"],
                 cwd=PROJECT_ROOT,
                 start_new_session=True,
             )

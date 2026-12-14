@@ -38,12 +38,10 @@ Build real-time AI agents with [Confluent Cloud Streaming Agents](https://docs.c
 **Required accounts & credentials:**
 
 - [![Sign up for Confluent Cloud](https://img.shields.io/badge/Sign%20up%20for%20Confluent%20Cloud-007BFF?style=for-the-badge&logo=apachekafka&logoColor=white)](https://www.confluent.io/get-started/?utm_campaign=tm.pmm_cd.q4fy25-quickstart-streaming-agents&utm_source=github&utm_medium=demo)
-- **LLM Provider:** None by default — `uv run deploy` uses CSP Hosted model inference (Confluent-hosted, no LLM keys) on AWS and Azure. To use your own AWS Bedrock or Azure OpenAI keys, see the [Workshop Mode Setup Guide](./assets/pre-setup/Workshop-Mode-Setup.md)
 
 **Required tools:**
 
 - **[Confluent CLI](https://docs.confluent.io/confluent-cli/current/overview.html)** - must be logged in
-- **[Docker](https://github.com/docker)** - for Lab1 & Lab3 data generation only
 - **[Git](https://github.com/git/git)**
 - **[Terraform](https://github.com/hashicorp/terraform)**
 - **[uv](https://github.com/astral-sh/uv)**
@@ -54,13 +52,13 @@ Build real-time AI agents with [Confluent Cloud Streaming Agents](https://docs.c
 **Mac:**
 
 ```bash
-brew install uv git python && brew tap hashicorp/tap && brew install hashicorp/tap/terraform && brew install --cask confluent-cli docker-desktop && brew install awscli # or azure-cli
+brew install uv git python && brew tap hashicorp/tap && brew install hashicorp/tap/terraform && brew install --cask confluent-cli && brew install awscli # or azure-cli
 ```
 
 **Windows:**
 
 ```powershell
-winget install astral-sh.uv Git.Git Docker.DockerDesktop Hashicorp.Terraform ConfluentInc.Confluent-CLI Python.Python
+winget install astral-sh.uv Git.Git Hashicorp.Terraform ConfluentInc.Confluent-CLI Python.Python
 ```
 </details>
 

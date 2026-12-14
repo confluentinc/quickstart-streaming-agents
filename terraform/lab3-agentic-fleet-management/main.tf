@@ -351,6 +351,20 @@ resource "confluent_flink_statement" "ride_requests_table" {
   ]
 }
 
+# Replay ride_requests as the final provisioning step (as Lab 4 does for claims).
+# Runs once, when this resource is created: the replay purges ride_requests first,
+# so re-running it against live agents would re-trigger dispatches.
+resource "null_resource" "run_datagen" {
+  provisioner "local-exec" {
+    command     = "uv run lab3_datagen"
+    working_dir = "${path.module}/../.."
+  }
+
+  depends_on = [
+    confluent_flink_statement.ride_requests_table,
+  ]
+}
+
 # Generate Flink SQL command summary
 resource "null_resource" "generate_flink_sql_summary" {
   # Trigger regeneration when key resources change

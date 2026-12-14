@@ -3,7 +3,7 @@
 Generate Lab 1 synthetic data (customers, products, orders) as CSV files.
 
 Creates assets/lab1/data/{customers,products,orders}.csv for use with
-uv run lab1_datagen --local (no ShadowTraffic or Docker required).
+uv run lab1_datagen.
 
 Usage:
     uv run generate_lab1_data
