@@ -4,11 +4,16 @@ Detect a spike in ride requests, find a local event that could explain it, and d
 
 ![Architecture Diagram](./assets/lab3/lab3-architecture.png)
 
+> [!TIP]
+> Already deployed Lab 3? Skip to [Open the Flink SQL Workspace](#open-the-flink-sql-workspace).
+
+## Prerequisites
+
+Install the [local dependencies](./LAB1-Walkthrough.md#install-local-dependencies) if this is your first lab.
+
 ## Deploy Lab 3
 
-Already deployed? Skip to [Open the Flink SQL Workspace](#open-the-flink-sql-workspace).
-
-If this is your first lab, install the [local dependencies](./LAB1-Walkthrough.md#install-local-dependencies). Clone the repository if needed.
+Clone the repository if needed:
 
 ```bash
 git clone https://github.com/confluentinc/quickstart-streaming-agents.git
@@ -25,7 +30,7 @@ Deployment loads a day of ride requests. Replaying the data while the agent is r
 
 ## Open the Flink SQL Workspace
 
-Open [Flink](https://confluent.cloud/go/flink) and choose the catalog, database, and compute pool from your deployment summary. Run each check in its own SQL cell.
+Open the [SQL Workspace](https://confluent.cloud/go/flink) and choose the catalog (environment), database (Kafka cluster), and compute pool from your deployment summary. Run each SQL block in its own cell.
 
 ```sql
 SHOW TABLES;
@@ -43,7 +48,7 @@ Keep `SET 'sql.local-time-zone' = 'America/Chicago';` in the **same cell** as it
 
 ### 1. Detect surges with `ML_DETECT_ANOMALIES`
 
-Run the preview, click `anomaly_result` for the chart, then **stop it**:
+Run the preview, click `anomaly_result` in the results to view the chart, then **stop the preview**:
 
 ```sql
 SET 'sql.local-time-zone' = 'America/Chicago';
@@ -359,13 +364,13 @@ FROM completed_actions;
 
 ![Successful French Quarter dispatch in the agent result](./assets/lab3/dispatch-result.png)
 
-### 5. Stop Lab 3 statements before Lab 4
+## Clean Up
 
-**Stop** all `SELECT` previews and the three writers (`completed_actions`, `anomalies_enriched`, `anomalies_per_zone`) before Lab 4.
+**Stop** all open `SELECT` previews and the three writer statements (`completed_actions`, `anomalies_enriched`, `anomalies_per_zone`) before Lab 4.
 
 ## Navigation
 
-- [Main README](./README.md)
-- [Lab2: Vector Search & RAG](./LAB2-Walkthrough.md)
-- [Lab4: Disaster Relief Claim Review](./LAB4-Walkthrough.md)
-- [Cleanup Instructions](./README.md#cleanup)
+- [Back to overview](./README.md)
+- [Previous: Lab 2 — Vector Search / RAG](./LAB2-Walkthrough.md)
+- [Next: Lab 4 — Screen Disaster Claims](./LAB4-Walkthrough.md)
+- [Full quickstart cleanup](./README.md#cleanup)

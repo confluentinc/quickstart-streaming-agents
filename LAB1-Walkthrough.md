@@ -4,11 +4,12 @@ Build a Flink agent that compares each order with a competitor’s price and ema
 
 ![Architecture Diagram](./assets/lab1/lab1-architecture.png)
 
-> **Already deployed Lab 1?** Skip to [Getting Started](#getting-started).
+> [!TIP]
+> Already deployed Lab 1? Skip to [Getting Started](#getting-started).
 
 ## Prerequisites
 
-Open **Billing & payment → Payment details and contacts**. Add a payment method or apply your workshop promo code under **Promos**. [Open billing](https://confluent.cloud/settings/billing/payment)
+Open [Billing & payment](https://confluent.cloud/settings/billing/payment), go to **Payment details and contacts**, and add a payment method or apply your workshop promo code under **Promos**.
 
 <img src="./assets/lab1/billing-promo-code.png" alt="Billing and payment: add a promo code" width="500">
 
@@ -149,7 +150,7 @@ WITH (
 
 ## 4. Run the agent and inspect results
 
-Run the agent on the enriched orders. Leave this writer running until you finish the lab.
+If the recipient still shows `<<YOUR-EMAIL-ADDRESS-HERE>>`, replace it with your address. Run the agent and leave this writer running until you finish the lab.
 
 ```sql
 CREATE TABLE price_match_results AS
@@ -204,9 +205,9 @@ FROM price_match_results;
 
 ![Price-match results with order prices, lower competitor prices, and decisions](./assets/lab1/price-match-results.png)
 
-## Finish Lab 1
+## Clean Up
 
-Stop the `enriched_orders` and `price_match_results` writers and any open previews before Lab 2.
+Stop the `enriched_orders` and `price_match_results` writer statements and any open `SELECT` previews before Lab 2.
 
 ## Navigation
 

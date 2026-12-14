@@ -1,13 +1,13 @@
 # Lab 4: Screen Disaster Claims Using Confluent Intelligence
 
-![FEMA Fraud Detection](./assets/lab4/lab4-architecture.png)
-
 Screen synthetic FEMA claims with [Confluent Intelligence](https://www.confluent.io/product/confluent-intelligence/) using surge detection, vector search, and a Flink SQL agent.
 
-## Prerequisites
+![FEMA Fraud Detection](./assets/lab4/lab4-architecture.png)
 
 > [!TIP]
-> Already deployed? Skip to [Open the Flink Workspace](#2-open-the-flink-workspace).
+> Already deployed Lab 4? Skip to [Open the Flink Workspace](#2-open-the-flink-workspace).
+
+## Prerequisites
 
 Install the [local dependencies](./LAB1-Walkthrough.md#install-local-dependencies) if this is your first lab.
 
@@ -34,7 +34,7 @@ In your terminal, look up the resources for this deployment.
 uv run deployment-summary core
 ```
 
-In [Confluent Cloud Flink UI](https://confluent.cloud/go/flink), select that **Environment**, **Database (Kafka cluster)**, and **Compute Pool**. Run these checks in separate cells. Look for the tables `claims` and `fema_policies_vectordb`, then the models `llm_textgen_model` and `llm_embedding_model`.
+Open the [SQL Workspace](https://confluent.cloud/go/flink) and select that catalog (**Environment**), database (**Kafka cluster**), and **Compute Pool**. Run each check in its own cell to confirm `claims`, `fema_policies_vectordb`, `llm_textgen_model`, and `llm_embedding_model` exist:
 
 ```sql
 SHOW TABLES;
@@ -83,7 +83,7 @@ Switch each result to **Time series view**. Use `window_start` for the time axis
 
 ## 4. Detect City-Level Claim Spikes
 
-Score 6-hour windows with `ML_DETECT_ANOMALIES`:
+Start `claims_anomalies_by_city` to score 6-hour windows with `ML_DETECT_ANOMALIES` (**keep running**):
 
 ```sql
 SET 'sql.state-ttl' = '14 d';
@@ -144,7 +144,7 @@ WHERE anomaly_result.is_anomaly = true
   AND total_claim_amount > anomaly_result.upper_bound;
 ```
 
-Confirm Naples windows exceed `upper_bound`, then **Stop** the `SELECT`:
+Preview `claims_anomalies_by_city` in a new cell, confirm Naples windows exceed `upper_bound`, then **stop the preview**:
 
 ```sql
 SELECT * FROM claims_anomalies_by_city;
@@ -154,7 +154,7 @@ SELECT * FROM claims_anomalies_by_city;
 
 ## 5. Shortlist Narrative Claims
 
-Sample up to 10 narrative claims from flagged windows (fewer than 10 is normal):
+Start `claims_to_investigate` to sample up to 10 narrative claims from flagged windows (**keep running**; fewer than 10 is normal):
 
 ```sql
 SET 'sql.state-ttl' = '14 d';
@@ -190,7 +190,7 @@ WHERE c.claim_narrative <> ''
 LIMIT 10;
 ```
 
-Preview rows, then **Stop** the `SELECT`:
+Preview `claims_to_investigate` in a new cell, then **stop the preview**:
 
 ```sql
 SELECT claim_id, city, claim_amount, claim_narrative FROM claims_to_investigate;
@@ -200,7 +200,7 @@ SELECT claim_id, city, claim_amount, claim_narrative FROM claims_to_investigate;
 
 ## 6. Retrieve FEMA Policy Context
 
-Embed narratives and retrieve the top three policy matches:
+Start `claims_to_investigate_with_policies` to embed narratives and retrieve the top three policy matches (**keep running**):
 
 ```sql
 SET 'sql.state-ttl' = '14 d';
@@ -266,7 +266,7 @@ SET 'sql.state-ttl' = '14 d';
   ) vs;
 ```
 
-Verify policy columns, then **Stop** the `SELECT`:
+Preview `claims_to_investigate_with_policies` in a new cell to verify policy columns, then **stop the preview**:
 
 ```sql
 SELECT claim_id, policy_title_1, policy_section_1, policy_score_1, policy_chunk_1 FROM claims_to_investigate_with_policies;
@@ -337,7 +337,7 @@ WITH (
 
 ## 8. Run the Agent and Review Verdicts
 
-Populate `claims_reviewed`:
+Start `claims_reviewed` (**keep running**):
 
 ```sql
 SET 'sql.state-ttl' = '14 d';
@@ -391,7 +391,7 @@ LATERAL TABLE(AI_RUN_AGENT(
 ));
 ```
 
-Read a verdict and its summary, then stop the preview.
+Preview `claims_reviewed` in a new cell to read a verdict and summary, then **stop the preview**:
 
 ```sql
 SELECT claim_id, verdict, summary FROM claims_reviewed;
@@ -401,7 +401,7 @@ SELECT claim_id, verdict, summary FROM claims_reviewed;
 
 ## 9. Clean Up
 
-In the [Flink UI](https://confluent.cloud/go/flink), **Stop** open `SELECT` and Lab 4 writer statements; leave tables and the agent for other labs.
+In the [SQL Workspace](https://confluent.cloud/go/flink), **Stop** any open `SELECT` previews and the four Lab 4 writer statements (`claims_anomalies_by_city`, `claims_to_investigate`, `claims_to_investigate_with_policies`, `claims_reviewed`).
 
 Only after finishing all labs, destroy all 4 labs and shared Confluent Cloud infrastructure:
 
@@ -411,6 +411,6 @@ uv run destroy
 
 ## Navigation
 
-- [Main README](./README.md)
-- [Lab 3: Agentic Fleet Management](./LAB3-Walkthrough.md)
-- [Cleanup Instructions](./README.md#cleanup)
+- [Back to overview](./README.md)
+- [Previous: Lab 3 — Agentic Fleet Management](./LAB3-Walkthrough.md)
+- [Full quickstart cleanup](./README.md#cleanup)

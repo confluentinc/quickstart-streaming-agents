@@ -13,7 +13,7 @@ Install the [local dependencies](./LAB1-Walkthrough.md#install-local-dependencie
 
 ## Deploy Lab 2
 
-If you already cloned the repository, run `uv run deploy` from its root. Select **Lab 2**.
+Clone the repository if needed, then deploy and select **Lab 2**:
 
 ```bash
 git clone https://github.com/confluentinc/quickstart-streaming-agents.git
@@ -25,7 +25,7 @@ uv run deploy
 
 ### 1. Open workspace and check writers
 
-Open [SQL Workspace](https://confluent.cloud/go/flink) and select the environment/catalog, Kafka cluster/database, and compute pool from your deployment summary. Confirm these three writer statements are `RUNNING`:
+Open the [SQL Workspace](https://confluent.cloud/go/flink) and select the catalog (environment), database (Kafka cluster), and compute pool from your deployment summary. Confirm these three writer statements are `RUNNING`:
 
 - `queries-embed-insert-into`
 - `search-results-create-table`
@@ -54,6 +54,8 @@ WHERE query = 'How do window functions work in Flink SQL?';
 Check the top match’s passage and similarity score, then stop this preview.
 
 ### 4. Read the answer
+
+Run this query in a new SQL cell to inspect the generated answer:
 
 ```sql
 SELECT query, response
