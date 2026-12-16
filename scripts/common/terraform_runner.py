@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 from .generate_deployment_summary import generate_credentials_markdown
+from . import processes
 
 # Transient Confluent/SR/AWS API errors (e.g. "connection reset by peer" while a
 # Flink statement registers schemas) fail the apply but leave the resource
@@ -316,7 +317,16 @@ def _run_capturing_stderr(cmd: list[str], cwd: Path) -> tuple[int, str]:
     and keeps stdin inherited so an apply that prompts still works. One piped
     stream means reading it to EOF before `wait()` cannot deadlock.
     """
-    proc = subprocess.Popen(cmd, cwd=cwd, stderr=subprocess.PIPE, text=True, bufsize=1)
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        stderr=subprocess.PIPE,
+        text=True,
+        bufsize=1,
+        env=processes.terraform_env(),
+        encoding="utf-8",
+        errors="replace",
+    )
     captured: list[str] = []
     if proc.stderr is not None:
         for line in proc.stderr:
@@ -350,7 +360,12 @@ def run_terraform(
     print(f"\nInitializing Terraform in {env_path}...")
 
     try:
-        subprocess.run(["terraform", "init"], cwd=env_path, check=True)
+        subprocess.run(
+            ["terraform", "init"],
+            cwd=env_path,
+            check=True,
+            env=processes.terraform_env(),
+        )
     except subprocess.CalledProcessError:
         print(f"✗ Terraform init failed in {env_path.name}")
         return False
@@ -416,6 +431,9 @@ def _run_streaming(cmd: list[str], cwd: Path) -> tuple[int, str]:
         stderr=subprocess.STDOUT,
         text=True,
         bufsize=1,
+        env=processes.terraform_env(),
+        encoding="utf-8",
+        errors="replace",
     )
     lines: list[str] = []
     assert proc.stdout is not None
@@ -437,6 +455,9 @@ def _forget_flink_objects(env_path: Path) -> list[str]:
         capture_output=True,
         text=True,
         check=False,
+        env=processes.terraform_env(),
+        encoding="utf-8",
+        errors="replace",
     )
     targets = [
         addr
@@ -444,7 +465,12 @@ def _forget_flink_objects(env_path: Path) -> list[str]:
         if "confluent_flink_statement." in addr or "confluent_flink_connection." in addr
     ]
     if targets:
-        subprocess.run(["terraform", "state", "rm", *targets], cwd=env_path, check=True)
+        subprocess.run(
+            ["terraform", "state", "rm", *targets],
+            cwd=env_path,
+            check=True,
+            env=processes.terraform_env(),
+        )
     return targets
 
 
@@ -465,7 +491,12 @@ def run_terraform_destroy(env_path: Path, auto_approve: bool = True) -> bool:
     print(f"\nInitializing Terraform in {env_path}...")
 
     try:
-        subprocess.run(["terraform", "init"], cwd=env_path, check=True)
+        subprocess.run(
+            ["terraform", "init"],
+            cwd=env_path,
+            check=True,
+            env=processes.terraform_env(),
+        )
 
         destroy_cmd = ["terraform", "destroy"]
         if auto_approve:
@@ -523,6 +554,9 @@ def _generate_deployment_summary(env_path: Path) -> None:
             capture_output=True,
             text=True,
             check=True,
+            env=processes.terraform_env(),
+            encoding="utf-8",
+            errors="replace",
         )
 
         # Parse terraform outputs

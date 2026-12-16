@@ -35,7 +35,6 @@ class TestDestroyLogin:
             patch("scripts.common.destroy.get_project_root", return_value=tmp_path),
             patch("scripts.common.destroy.dotenv_values", return_value=creds),
             patch("scripts.common.destroy.ensure_confluent_login", mock_ensure),
-            patch("scripts.common.destroy.prompt_choice", return_value="aws"),
         ):
             try:
                 destroy_mod.main()

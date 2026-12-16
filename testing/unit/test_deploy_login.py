@@ -56,10 +56,9 @@ def _run_main(argv):
 
 
 class TestDeployInteractiveStep0:
-    """Tests for the interactive credential prompt in deploy.py Step 0."""
+    """deploy.py Step 0 hands the whole login to ensure_confluent_login."""
 
     def _base_patches(self, env_creds, tmp_path):
-        """Return a dict of attr-name → mock for patch.multiple("deploy", ...)."""
         creds_file = tmp_path / "credentials.env"
         return {
             "get_project_root": MagicMock(return_value=tmp_path),
@@ -67,180 +66,49 @@ class TestDeployInteractiveStep0:
                 return_value=(creds_file, dict(env_creds))
             ),
             "_save_env_safe": MagicMock(),
-            "check_confluent_login": MagicMock(return_value=False),
             # Raise sentinel after login block completes to stop the rest of deploy
             "ensure_confluent_login": MagicMock(side_effect=_StopAfterLogin()),
         }
 
-    def test_skips_prompt_when_creds_already_saved(self, tmp_path):
-        """When CONFLUENT_EMAIL + PASSWORD are already in credentials.env, no prompt appears."""
+    def test_login_is_interactive_with_the_credentials_file(self, tmp_path):
         saved_creds = {
             "CONFLUENT_EMAIL": "saved@example.com",
-            "CONFLUENT_PASSWORD": "saved_pass",
-        }
-        patches = self._base_patches(saved_creds, tmp_path)
-
-        with (
-            patch.multiple("deploy", **patches),
-            patch("builtins.input", MagicMock()) as mock_input,
-            pytest.raises(_StopAfterLogin),
-        ):
-            _run_main([])
-
-        mock_input.assert_not_called()
-
-    def test_ensure_confluent_login_called_with_saved_creds(self, tmp_path):
-        """ensure_confluent_login receives the full env_creds dict."""
-        saved_creds = {
-            "CONFLUENT_EMAIL": "saved@example.com",
-            "CONFLUENT_PASSWORD": "saved_pass",
+            "CONFLUENT_PASSWORD": "pw",
         }
         patches = self._base_patches(saved_creds, tmp_path)
         mock_ensure = patches["ensure_confluent_login"]
 
         with (
             patch.multiple("deploy", **patches),
-            patch("builtins.input", MagicMock()),
-            pytest.raises(_StopAfterLogin),
-        ):
-            _run_main([])
-
-        mock_ensure.assert_called_once()
-        call_creds = mock_ensure.call_args[0][0]
-        assert call_creds.get("CONFLUENT_EMAIL") == "saved@example.com"
-
-    def test_prompts_when_no_saved_creds(self, tmp_path):
-        """When credentials are absent, an email prompt appears."""
-        patches = self._base_patches({}, tmp_path)
-
-        with (
-            patch.multiple("deploy", **patches),
-            patch("builtins.input", return_value="") as mock_input,
-            pytest.raises(_StopAfterLogin),
-        ):
-            _run_main([])
-
-        mock_input.assert_called()
-        first_call_arg = mock_input.call_args_list[0][0][0]
-        assert "Email" in first_call_arg
-
-    def test_valid_email_password_saves_and_stops_retry(self, tmp_path):
-        """On first successful login attempt, credentials are saved and loop exits."""
-        patches = self._base_patches({}, tmp_path)
-        mock_save = patches["_save_env_safe"]
-
-        with (
-            patch.multiple("deploy", **patches),
-            patch("builtins.input", return_value="user@example.com"),
-            patch("deploy.prompt_secret", return_value="secret"),
-            patch("deploy._attempt_login_quiet", return_value=True),
-            pytest.raises(_StopAfterLogin),
-        ):
-            _run_main([])
-
-        assert any(
-            c
-            == call(tmp_path / "credentials.env", "CONFLUENT_EMAIL", "user@example.com")
-            for c in mock_save.call_args_list
-        )
-        assert any(
-            c == call(tmp_path / "credentials.env", "CONFLUENT_PASSWORD", "secret")
-            for c in mock_save.call_args_list
-        )
-
-    def test_skip_on_empty_email_does_not_save(self, tmp_path):
-        """Pressing Enter at the email prompt skips saving and calls ensure_confluent_login."""
-        patches = self._base_patches({}, tmp_path)
-        mock_save = patches["_save_env_safe"]
-
-        with (
-            patch.multiple("deploy", **patches),
-            patch("builtins.input", return_value=""),
-            pytest.raises(_StopAfterLogin),
-        ):
-            _run_main([])
-
-        mock_save.assert_not_called()
-        patches["ensure_confluent_login"].assert_called_once()
-
-    def test_retries_on_bad_password(self, tmp_path):
-        """Failed login increments attempt count; success on 3rd attempt saves creds."""
-        patches = self._base_patches({}, tmp_path)
-        mock_save = patches["_save_env_safe"]
-        attempt_results = [False, False, True]
-
-        with (
-            patch.multiple("deploy", **patches),
-            patch("builtins.input", return_value="user@example.com"),
-            patch("deploy.prompt_secret", return_value="secret"),
-            patch("deploy._attempt_login_quiet", side_effect=attempt_results),
-            pytest.raises(_StopAfterLogin),
-        ):
-            _run_main([])
-
-        # Saved only on the successful 3rd attempt
-        assert mock_save.call_count == 2  # CONFLUENT_EMAIL + CONFLUENT_PASSWORD
-
-    def test_exhausts_retries_without_saving(self, tmp_path):
-        """Three failed login attempts skip saving and still call ensure_confluent_login."""
-        patches = self._base_patches({}, tmp_path)
-        mock_save = patches["_save_env_safe"]
-
-        with (
-            patch.multiple("deploy", **patches),
-            patch("builtins.input", return_value="user@example.com"),
-            patch("deploy.prompt_secret", return_value="secret"),
-            patch("deploy._attempt_login_quiet", return_value=False),
-            pytest.raises(_StopAfterLogin),
-        ):
-            _run_main([])
-
-        mock_save.assert_not_called()
-        patches["ensure_confluent_login"].assert_called_once()
-
-    def test_exhausts_retries_prints_sso_hint(self, tmp_path, capsys):
-        """After all retries fail, the SSO hint is printed."""
-        patches = self._base_patches({}, tmp_path)
-
-        with (
-            patch.multiple("deploy", **patches),
-            patch("builtins.input", return_value="user@example.com"),
-            patch("deploy.prompt_secret", return_value="secret"),
-            patch("deploy._attempt_login_quiet", return_value=False),
-            pytest.raises(_StopAfterLogin),
-        ):
-            _run_main([])
-
-        out = capsys.readouterr().out
-        assert "--no-browser" in out
-
-    def test_skips_prompt_when_cli_session_active(self, tmp_path):
-        """An active CLI session (e.g. SSO) needs no email/password prompt."""
-        patches = self._base_patches({}, tmp_path)
-        patches["check_confluent_login"] = MagicMock(return_value=True)
-
-        with (
-            patch.multiple("deploy", **patches),
             patch("builtins.input", MagicMock()) as mock_input,
             pytest.raises(_StopAfterLogin),
         ):
             _run_main([])
 
-        mock_input.assert_not_called()
+        mock_input.assert_not_called()  # deploy itself asks nothing before login
+        args, kwargs = mock_ensure.call_args
+        assert args[0].get("CONFLUENT_EMAIL") == "saved@example.com"
+        assert args[1] == tmp_path / "credentials.env"
+        assert kwargs == {"interactive": True}
+
+    def test_login_never_saves_the_password(self, tmp_path):
+        patches = self._base_patches({}, tmp_path)
+
+        with (
+            patch.multiple("deploy", **patches),
+            pytest.raises(_StopAfterLogin),
+        ):
+            _run_main([])
+
+        saved = [c.args[1] for c in patches["_save_env_safe"].call_args_list]
+        assert "CONFLUENT_EMAIL" not in saved and "CONFLUENT_PASSWORD" not in saved
 
     def test_ensure_login_propagates_system_exit(self, tmp_path):
-        """If ensure_confluent_login exits (not logged in), SystemExit propagates."""
-        saved_creds = {
-            "CONFLUENT_EMAIL": "user@example.com",
-            "CONFLUENT_PASSWORD": "secret",
-        }
-        patches = self._base_patches(saved_creds, tmp_path)
-        # Override sentinel with a real SystemExit
+        patches = self._base_patches({}, tmp_path)
         patches["ensure_confluent_login"] = MagicMock(side_effect=SystemExit(1))
 
         with (
             patch.multiple("deploy", **patches),
-            patch("builtins.input", MagicMock()),
             pytest.raises(SystemExit) as exc_info,
         ):
             _run_main([])

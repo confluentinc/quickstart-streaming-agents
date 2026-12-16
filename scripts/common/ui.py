@@ -10,7 +10,44 @@ Provides functions for:
 import getpass
 import re
 import sys
-from typing import List
+from typing import List, Optional
+
+
+def discard_typeahead() -> None:
+    """Drop keystrokes typed or pasted before the prompt appeared.
+
+    A second paste of a password, typed while a login check runs, would otherwise
+    land in the next prompt's answer (and echo on screen).
+    """
+    try:
+        if not sys.stdin.isatty():
+            return
+        if sys.platform == "win32":
+            import msvcrt
+
+            while msvcrt.kbhit():
+                msvcrt.getwch()
+            return
+        import termios
+
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except Exception:  # termios.error isn't an OSError; no real terminal either way
+        pass
+
+
+def prompt_yes_no(prompt_text: str, default: Optional[bool] = None) -> bool:
+    """Ask a y/n question, re-asking on anything else. Enter picks ``default`` when set."""
+    hint = {True: "Y/n", False: "y/N", None: "y/n"}[default]
+    discard_typeahead()
+    while True:
+        answer = input(f"{prompt_text} ({hint}): ").strip().lower()
+        if answer in ("y", "yes"):
+            return True
+        if answer in ("n", "no"):
+            return False
+        if not answer and default is not None:
+            return default
+        print("Please answer y or n.")
 
 
 def prompt_choice(prompt_text: str, options: List[str]) -> str:
@@ -28,6 +65,7 @@ def prompt_choice(prompt_text: str, options: List[str]) -> str:
     for i, option in enumerate(options, 1):
         print(f"{i}. {option}")
 
+    discard_typeahead()
     while True:
         choice = input(f"\nEnter choice (1-{len(options)}): ").strip()
         try:
@@ -39,7 +77,9 @@ def prompt_choice(prompt_text: str, options: List[str]) -> str:
         print(f"Invalid choice. Please enter a number between 1 and {len(options)}.")
 
 
-def prompt_with_default(prompt_text: str, default: str = "", secret: bool = False) -> str:
+def prompt_with_default(
+    prompt_text: str, default: str = "", secret: bool = False
+) -> str:
     """
     Prompt user with optional default value.
 

@@ -21,8 +21,8 @@ from pathlib import Path
 from dotenv import dotenv_values, set_key
 
 from scripts.common.credentials import (
+    cloud_api_key,
     load_or_create_credentials_file,
-    generate_confluent_api_keys,
 )
 from scripts.common.llm_provider import (
     LLM_PROVIDER_KEY,
@@ -30,10 +30,8 @@ from scripts.common.llm_provider import (
     llm_provider_for,
 )
 from scripts.common.login_checks import (
-    SSO_NOTE,
-    _attempt_login_quiet,
-    check_confluent_login,
     ensure_confluent_login,
+    signed_in_email,
 )
 from scripts.common.terraform import get_project_root, run_terraform_output
 from scripts.common.terraform_runner import run_terraform
@@ -133,8 +131,17 @@ def _flush_pending_writes(creds_file) -> None:
         existing = dotenv_values(str(creds_file)) if creds_file.exists() else {}
         existing.update(_pending_writes)
         with open(creds_file, "w", encoding="utf-8", newline="\n") as f:
-            for k, v in existing.items():
-                f.write(f"{k}='{v}'\n")
+            for (
+                k,
+                v,
+            ) in existing.items():  # double-quoted with escapes, so a ' or " survives
+                escaped = (
+                    (v or "")
+                    .replace("\\", "\\\\")
+                    .replace('"', '\\"')
+                    .replace("\n", "\\n")
+                )
+                f.write(f'{k}="{escaped}"\n')
         # Verify
         check = dotenv_values(str(creds_file))
         for k, v in _pending_writes.items():
@@ -383,51 +390,9 @@ def main():
         # Step 0: Ensure Confluent Cloud login
         creds_file, env_creds = load_or_create_credentials_file(root)
 
-        # 0a. Prompt for credentials only if NOT already saved
-        # (A live CLI session, e.g. from SSO, needs no prompt.)
-        if (
-            not (
-                env_creds.get("CONFLUENT_EMAIL") and env_creds.get("CONFLUENT_PASSWORD")
-            )
-            and not check_confluent_login()
-        ):
-            print(
-                "\nConfluent Cloud login (credentials will be saved to credentials.env for auto-login):"
-            )
-            print(f"  {SSO_NOTE}")
-            for attempt in range(3):
-                email = input(
-                    "  Email (press Enter if you use SSO or want to skip): "
-                ).strip()
-                if not email:
-                    print(
-                        "  Skipped. SSO users will be offered a single sign-on login next."
-                    )
-                    break
-                password = prompt_secret("  Password: ")
-                if _attempt_login_quiet(email, password):
-                    _save_env_safe(creds_file, "CONFLUENT_EMAIL", email)
-                    _save_env_safe(creds_file, "CONFLUENT_PASSWORD", password)
-                    env_creds["CONFLUENT_EMAIL"] = email
-                    env_creds["CONFLUENT_PASSWORD"] = password
-                    print("  ✓ Logged in and saved.")
-                    break
-                else:
-                    remaining = 2 - attempt
-                    if remaining > 0:
-                        print(
-                            f"  Login failed. {remaining} attempt{'s' if remaining > 1 else ''} remaining."
-                        )
-                    else:
-                        print(
-                            "  Login failed. Skipping. You'll need to run `confluent login` manually."
-                        )
-                        print(
-                            "  (If your account uses SSO, run `confluent login --no-browser` instead.)"
-                        )
-
-        # 0b. Final assurance — works whether just authenticated, already logged in, or has saved creds
-        ensure_confluent_login(env_creds, interactive=True)
+        # A live CLI session (email/password or SSO) needs no prompt; a password an
+        # older deploy saved in credentials.env still signs in once, then is removed.
+        ensure_confluent_login(env_creds, creds_file, interactive=True)
         print("✓ Confluent CLI logged in")
 
         # Step 1: Select cloud provider
@@ -446,19 +411,12 @@ def main():
         if llm_provider:
             print(f"LLM: {LLM_PROVIDERS[llm_provider]}")
 
-        # Step 3: Generate Confluent API keys (optional)
-        generate = (
-            input("\nGenerate new Confluent Cloud API keys? (y/n): ").strip().lower()
-        )
-        if generate == "y":
-            api_key, api_secret = generate_confluent_api_keys()
-            if api_key and api_secret:
-                _save_env_safe(creds_file, "TF_VAR_confluent_cloud_api_key", api_key)
-                _save_env_safe(
-                    creds_file, "TF_VAR_confluent_cloud_api_secret", api_secret
-                )
-                creds["TF_VAR_confluent_cloud_api_key"] = api_key
-                creds["TF_VAR_confluent_cloud_api_secret"] = api_secret
+        # Step 3: Reuse the saved Cloud API key, or create one owned by the signed-in user
+        api_key, api_secret = cloud_api_key(creds)
+        _save_env_safe(creds_file, "TF_VAR_confluent_cloud_api_key", api_key)
+        _save_env_safe(creds_file, "TF_VAR_confluent_cloud_api_secret", api_secret)
+        creds["TF_VAR_confluent_cloud_api_key"] = api_key
+        creds["TF_VAR_confluent_cloud_api_secret"] = api_secret
 
         # Step 4: Select what to deploy
         envs_to_deploy = []
@@ -503,18 +461,6 @@ def main():
 
         # Step 5: Prompt for required credentials
         print("\n--- Credential Configuration ---")
-
-        # Confluent credentials (always required)
-        api_key = prompt_with_default(
-            "Confluent Cloud API Key", creds.get("TF_VAR_confluent_cloud_api_key", "")
-        )
-        api_secret = prompt_with_default(
-            "Confluent Cloud API Secret",
-            creds.get("TF_VAR_confluent_cloud_api_secret", ""),
-            secret=True,
-        )
-        _save_env_safe(creds_file, "TF_VAR_confluent_cloud_api_key", api_key)
-        _save_env_safe(creds_file, "TF_VAR_confluent_cloud_api_secret", api_secret)
 
         # AWS Bedrock credentials (--bedrock only; CSP Hosted inference needs none)
         if cloud == "aws" and llm_provider == "bedrock":
@@ -760,9 +706,7 @@ def main():
                 _save_env_safe(creds_file, "TF_VAR_mcp_token", mcp_token)
 
         if "lab1-tool-calling" in envs_to_deploy:
-            default_lab1_email = (
-                creds.get("LAB1_EMAIL") or creds.get("CONFLUENT_EMAIL") or ""
-            )
+            default_lab1_email = creds.get("LAB1_EMAIL") or signed_in_email() or ""
             lab1_email = prompt_with_default(
                 "Email address for Lab 1 price-match notifications",
                 default_lab1_email,

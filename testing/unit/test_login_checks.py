@@ -5,13 +5,15 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 
+from dotenv import dotenv_values
+
 from scripts.common.login_checks import (
+    prompt_login,
     attempt_confluent_auto_login,
     check_confluent_login,
     ensure_confluent_login,
     _attempt_login_quiet,
 )
-
 
 # ---------------------------------------------------------------------------
 # check_confluent_login
@@ -63,6 +65,8 @@ class TestCheckConfluentLogin:
                 capture_output=True,
                 text=True,
                 check=True,
+                encoding="utf-8",
+                errors="replace",
             )
 
 
@@ -214,7 +218,10 @@ class TestAttemptConfluentAutoLogin:
         ):
             attempt_confluent_auto_login(self.GOOD_CREDS)
         _, kwargs = mock_run.call_args
-        assert kwargs["input"] == "user@example.com\nsecret\n"
+        assert "input" not in kwargs
+        assert kwargs["stdin"] is subprocess.DEVNULL
+        assert kwargs["env"]["CONFLUENT_CLOUD_EMAIL"] == "user@example.com"
+        assert kwargs["env"]["CONFLUENT_CLOUD_PASSWORD"] == "secret"
 
     def test_uses_save_flag(self):
         with (
@@ -244,7 +251,7 @@ class TestAttemptConfluentAutoLogin:
         ):
             attempt_confluent_auto_login(creds)
         _, kwargs = mock_run.call_args
-        assert kwargs["input"] == "u@e.com\nwC&Wk5$$df*!\n"
+        assert kwargs["env"]["CONFLUENT_CLOUD_PASSWORD"] == "wC&Wk5$$df*!"
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +345,7 @@ class TestEnsureConfluentLogin:
         out = capsys.readouterr().out
         assert "confluent login" in out
 
-    def test_error_message_contains_redeploy_hint(self, capsys):
+    def test_error_message_says_run_this_command_again(self, capsys):
         with (
             patch(
                 "scripts.common.login_checks.check_confluent_login", return_value=False
@@ -351,9 +358,10 @@ class TestEnsureConfluentLogin:
         ):
             ensure_confluent_login({})
         out = capsys.readouterr().out
-        assert "uv run deploy" in out
+        assert "Not signed in to Confluent Cloud" in out
+        assert "run this command again" in out
 
-    def test_interactive_offers_sso_login(self):
+    def test_interactive_enter_at_email_runs_sso_login(self):
         with (
             patch(
                 "scripts.common.login_checks.check_confluent_login", return_value=False
@@ -369,7 +377,58 @@ class TestEnsureConfluentLogin:
             ensure_confluent_login({}, interactive=True)
         sso.assert_called_once()
 
-    def test_error_message_contains_sso_hint(self, capsys):
+    def test_prompt_names_confluent_cloud_email_and_password(self, capsys):
+        prompts = []
+        with (
+            patch(
+                "builtins.input",
+                side_effect=lambda text: prompts.append(text) or "u@example.com",
+            ),
+            patch(
+                "scripts.common.login_checks.prompt_secret",
+                side_effect=lambda text: prompts.append(text) or "pw",
+            ),
+            patch(
+                "scripts.common.login_checks._attempt_login_quiet", return_value=True
+            ),
+        ):
+            assert prompt_login() is True
+        assert prompts == ["  Confluent Cloud email: ", "  Confluent Cloud password: "]
+        assert "Google or SSO" in capsys.readouterr().out
+
+    def test_wrong_password_counts_down_then_gives_up(self, capsys):
+        with (
+            patch("builtins.input", return_value="u@example.com"),
+            patch("scripts.common.login_checks.prompt_secret", return_value="bad"),
+            patch(
+                "scripts.common.login_checks._attempt_login_quiet", return_value=False
+            ),
+        ):
+            assert prompt_login() is False
+        out = capsys.readouterr().out
+        assert "2 tries left" in out and "1 try left" in out
+
+    def test_saved_password_is_removed_once_signed_in(self, tmp_path):
+        creds_file = tmp_path / "credentials.env"
+        creds_file.write_text(
+            'CONFLUENT_EMAIL="u@example.com"\nCONFLUENT_PASSWORD="pw"\nKEEP="1"\n'
+        )
+        creds = dotenv_values(creds_file)
+        with (
+            patch(
+                "scripts.common.login_checks.check_confluent_login", return_value=False
+            ),
+            patch(
+                "scripts.common.login_checks.attempt_confluent_auto_login",
+                return_value=True,
+            ),
+        ):
+            ensure_confluent_login(creds, creds_file, interactive=True)
+        assert dotenv_values(creds_file) == {"KEEP": "1"}
+
+    def test_typed_login_is_never_written_to_credentials_env(self, tmp_path):
+        creds_file = tmp_path / "credentials.env"
+        creds_file.write_text('KEEP="1"\n')
         with (
             patch(
                 "scripts.common.login_checks.check_confluent_login", return_value=False
@@ -378,11 +437,15 @@ class TestEnsureConfluentLogin:
                 "scripts.common.login_checks.attempt_confluent_auto_login",
                 return_value=False,
             ),
-            pytest.raises(SystemExit),
+            patch("scripts.common.login_checks.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", return_value="u@example.com"),
+            patch("scripts.common.login_checks.prompt_secret", return_value="pw"),
+            patch(
+                "scripts.common.login_checks._attempt_login_quiet", return_value=True
+            ),
         ):
-            ensure_confluent_login({})
-        out = capsys.readouterr().out
-        assert "--no-browser" in out
+            ensure_confluent_login({}, creds_file, interactive=True)
+        assert "pw" not in creds_file.read_text()
 
 
 # ---------------------------------------------------------------------------
@@ -476,7 +539,9 @@ class TestAttemptLoginQuiet:
         ):
             _attempt_login_quiet("u@example.com", "mypass")
         _, kwargs = mock_run.call_args
-        assert kwargs["input"] == "u@example.com\nmypass\n"
+        assert "input" not in kwargs
+        assert kwargs["env"]["CONFLUENT_CLOUD_EMAIL"] == "u@example.com"
+        assert kwargs["env"]["CONFLUENT_CLOUD_PASSWORD"] == "mypass"
 
     def test_uses_save_flag(self):
         with (
@@ -504,4 +569,4 @@ class TestAttemptLoginQuiet:
         ):
             _attempt_login_quiet("u@e.com", "p@$$w0rd!")
         _, kwargs = mock_run.call_args
-        assert kwargs["input"] == "u@e.com\np@$$w0rd!\n"
+        assert kwargs["env"]["CONFLUENT_CLOUD_PASSWORD"] == "p@$$w0rd!"

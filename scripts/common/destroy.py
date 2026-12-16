@@ -5,21 +5,36 @@ Uses credentials from credentials.env for destruction via Terraform.
 """
 
 import argparse
+import base64
+import http.client
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
+from typing import Optional, Tuple
 
-from dotenv import dotenv_values
+from dotenv import dotenv_values, unset_key
 
-from .credentials import load_or_create_credentials_file
-from .login_checks import ensure_confluent_login
+from . import processes
+from .credentials import DEPLOY_KEY_SUFFIX, load_or_create_credentials_file
+from .login_checks import _cli_json, confluent_logout, ensure_confluent_login
 from .terraform import get_project_root
 from .terraform_runner import run_terraform_destroy
-from .ui import prompt_choice
+from .ui import prompt_yes_no
 from .walkthrough import EMAIL_PLACEHOLDER, replace_email
+
+API_KEY, API_SECRET = (
+    "TF_VAR_confluent_cloud_api_key",
+    "TF_VAR_confluent_cloud_api_secret",
+)
+IAM_API_KEYS = "https://api.confluent.cloud/iam/v2/api-keys/"
 
 
 def cleanup_terraform_artifacts(env_path: Path) -> None:
@@ -125,6 +140,94 @@ def _restore_lab1_walkthrough_placeholders(root: Path) -> None:
         pass
 
 
+def _iam_api_key(method: str, key: str, secret: str) -> Tuple[Optional[int], dict]:
+    """Call Confluent's IAM API on this key, authenticated as the key itself. (status, body); None if unreachable."""
+    request = urllib.request.Request(
+        IAM_API_KEYS + urllib.parse.quote(key),
+        method=method,
+        headers={
+            "Authorization": "Basic "
+            + base64.b64encode(f"{key}:{secret}".encode()).decode()
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            body = response.read()
+            return response.status, json.loads(body) if body else {}
+    except urllib.error.HTTPError as exc:
+        return exc.code, {}
+    except (OSError, ValueError, http.client.HTTPException):
+        return None, {}
+
+
+def _edit_env(creds_file: Path, names) -> bool:
+    """Remove keys from credentials.env, retrying a file another program holds open (Windows)."""
+    for attempt in range(3):
+        try:
+            present = dotenv_values(str(creds_file)) if creds_file.exists() else {}
+            for name in names:
+                if name in present:
+                    unset_key(str(creds_file), name)
+            return True
+        except OSError:
+            time.sleep(0.5 * (attempt + 1))
+    print(
+        f"⚠ credentials.env is busy (another program has it open). Remove these lines: {', '.join(names)}"
+    )
+    return False
+
+
+def _forget_deploy_key(creds_file: Path) -> None:
+    print("✓ Deleted the deploy API key")
+    _edit_env(creds_file, (API_KEY, API_SECRET))
+
+
+def delete_deploy_key(creds_file: Path) -> None:
+    """Delete the Cloud API key deploy created, once Terraform is done with it.
+
+    Confluent allows 10 keys per user. A key the user typed in (description not ending
+    in " deploy key") is kept. The key deletes itself through Confluent's API, so it
+    doesn't matter which account the CLI is signed in to; if that fails, the CLI tries.
+    """
+    saved = dotenv_values(str(creds_file)) if creds_file.exists() else {}
+    key = (saved.get(API_KEY) or "").strip()
+    secret = (saved.get(API_SECRET) or "").strip()
+    if not key:
+        return
+    status, body = _iam_api_key("GET", key, secret) if secret else (None, {})
+    if status == 200:
+        description = str((body.get("spec") or {}).get("description", ""))
+        if not description.endswith(DEPLOY_KEY_SUFFIX):
+            return
+        if _iam_api_key("DELETE", key, secret)[0] in (200, 202, 204):
+            _forget_deploy_key(creds_file)
+            return
+    described = _cli_json("api-key", "describe", key)
+    if isinstance(described, list):
+        described = described[0] if described else None
+    if not isinstance(described, dict):
+        print(
+            f"⚠ Couldn't check the deploy API key {key}. If it's still there, delete it "
+            f"with `confluent api-key delete {key}`."
+        )
+        return
+    if not str(described.get("description", "")).endswith(DEPLOY_KEY_SUFFIX):
+        return
+    result = subprocess.run(
+        [processes.exe("confluent"), "api-key", "delete", key, "--force"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if result.returncode != 0:
+        print(
+            f"⚠ Couldn't delete the deploy API key {key}. Delete it with `confluent api-key delete {key}`."
+        )
+        return
+    _forget_deploy_key(creds_file)
+
+
 def main():
     """Main entry point for destroy."""
     # Parse command-line arguments
@@ -158,7 +261,6 @@ def main():
             sys.exit(1)
 
         creds = dotenv_values(str(creds_file))
-        cloud = creds.get("TF_VAR_cloud_provider", "").lower()
         envs_to_destroy = [
             "lab4-pubsec-fraud-agents",
             "lab3-agentic-fleet-management",
@@ -172,7 +274,6 @@ def main():
                 os.environ[key] = value
 
         print(f"✓ Destroying all resources")
-        print(f"  Cloud: {cloud}")
         print(f"  Environments: {', '.join(envs_to_destroy)}")
         print()
 
@@ -180,11 +281,8 @@ def main():
     else:
         # Step 0: Ensure Confluent CLI login
         env_creds = dotenv_values(str(root / "credentials.env"))
-        ensure_confluent_login(env_creds, interactive=True)
+        ensure_confluent_login(env_creds, root / "credentials.env", interactive=True)
         print("✓ Confluent CLI logged in")
-
-        # Step 1: Select cloud provider
-        cloud = prompt_choice("Select cloud provider to destroy:", ["aws", "azure"])
 
         # Step 2: Always destroy all environments
         envs_to_destroy = [
@@ -206,7 +304,6 @@ def main():
 
         # Step 4: Show summary and confirm
         print("\n--- Destroy Summary ---")
-        print(f"Cloud: {cloud}")
         print(f"Destroying: {', '.join(envs_to_destroy)}")
         print(
             "\n⚠️  WARNING: This will permanently destroy all resources in the selected environments!"
@@ -238,14 +335,35 @@ def main():
             print(f"  ⚠ Destroy failed but --force set: cleaning local state for {env}")
             cleanup_terraform_artifacts(env_path)
         else:
+            # Destroying core after a failed lab destroy deletes the environment
+            # underneath the lab's state, so the next deploy fails with 401s.
             print(
-                f"\n✗ Destroy failed at {env}. Use --force to clean local state anyway. Continuing..."
+                f"\n✗ Destroy failed at {env}. Stopping so later environments keep their state. "
+                "Fix the error and rerun, or use --force to clean local state anyway."
             )
+            sys.exit(1)
 
     _cleanup_mcp(root)
     _restore_lab1_walkthrough_placeholders(root)
 
+    creds_file = root / "credentials.env"
+    if not args.testing:  # bots keep their key for the next --testing run
+        delete_deploy_key(creds_file)
+
     print("\n✓ Destroy process completed!")
+
+    # Asked last so a failed destroy never costs the user the keys they need to rerun it.
+    if not args.testing and creds_file.exists():
+        print()
+        if prompt_yes_no(
+            "Also sign out of Confluent Cloud and delete credentials.env?",
+            default=False,
+        ):
+            confluent_logout()
+            creds_file.unlink()
+            print("✓ Signed out and deleted credentials.env")
+        else:
+            print("Kept credentials.env")
 
 
 if __name__ == "__main__":
