@@ -448,3 +448,15 @@ class ApplyLoopTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FixHintTests(unittest.TestCase):
+    def test_every_permanent_failure_names_an_action(self):
+        for label, _ in tr._PERMANENT_PATTERNS:
+            self.assertTrue(tr.fix_for(label))
+
+    def test_auth_failures_point_at_the_login(self):
+        self.assertIn(
+            "confluent login", tr.fix_for("authentication failed (401 Unauthorized)")
+        )
+        self.assertIn("credentials.env", tr.fix_for("AWS session token has expired"))

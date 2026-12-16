@@ -19,8 +19,8 @@ import sys
 import time
 from pathlib import Path
 
-from .generate_deployment_summary import generate_credentials_markdown
 from . import processes
+from .generate_deployment_summary import generate_credentials_markdown
 
 # Transient Confluent/SR/AWS API errors (e.g. "connection reset by peer" while a
 # Flink statement registers schemas) fail the apply but leave the resource
@@ -306,6 +306,48 @@ def classify_apply_failure(output: str) -> tuple[bool, str]:
     return True, UNCLASSIFIED
 
 
+# What a person can do about each permanent failure, keyed by the start of its label.
+_FIXES: tuple[tuple[str, str], ...] = (
+    (
+        "authentication failed",
+        (
+            "Sign in to the Confluent account that deployed this folder with "
+            "`confluent login`"
+        ),
+    ),
+    (
+        "not authorized",
+        (
+            "Ask an OrganizationAdmin for the permission named above, or sign in "
+            "to an account that has it"
+        ),
+    ),
+    ("AWS credentials", "Check the AWS Bedrock keys in credentials.env"),
+    ("AWS security token", "Check the AWS Bedrock keys in credentials.env"),
+    ("AWS session token", "Check the AWS Bedrock keys in credentials.env"),
+    ("AWS API rejected", "Check the AWS Bedrock keys in credentials.env"),
+    ("AWS request signature", "Check the AWS Bedrock keys in credentials.env"),
+    ("no AWS credentials", "Check the AWS Bedrock keys in credentials.env"),
+    ("AWS denied", "Use AWS keys with the permission named above"),
+    ("IAM policy", "Use AWS keys with the permission named above"),
+    (
+        "the resource already exists",
+        (
+            "Delete the existing resource named above in Confluent Cloud or your "
+            "cloud provider"
+        ),
+    ),
+)
+
+
+def fix_for(reason: str) -> str:
+    """The action that clears a permanent failure, or the generic one."""
+    return next(
+        (fix for prefix, fix in _FIXES if reason.startswith(prefix)),
+        "Fix the error above",
+    )
+
+
 def _run_capturing_stderr(cmd: list[str], cwd: Path) -> tuple[int, str]:
     """
     Run `cmd`, echoing its stderr through while keeping a copy to classify.
@@ -400,25 +442,21 @@ def run_terraform(
         retry, reason = classify_apply_failure(diagnostics)
 
         if not retry:
-            print(f"\n✗ Terraform failed in {env_path.name} — {reason}.")
-            print(
-                "Not retrying: a re-apply would fail the same way. Terraform state is left"
-            )
-            print("in place. Fix the cause above, then re-run the same command.")
+            print(f"\n✗ Terraform failed in {env_path.name}: {reason}. Not retrying.")
+            print(f"  {fix_for(reason)}, then run `uv run deploy` again.")
             return False
 
         if attempt < max_attempts:
             print(
-                f"\nterraform apply failed in {env_path.name} — {reason} — retrying in "
-                f"{RETRY_DELAY_SECONDS}s (state is kept, so the re-apply picks up where this left off)..."
+                f"\nTerraform failed in {env_path.name}: {reason}. "
+                f"Retrying in {RETRY_DELAY_SECONDS}s..."
             )
             time.sleep(RETRY_DELAY_SECONDS)
 
     print(
-        f"✗ Terraform failed in {env_path.name} after {max_attempts} attempts — "
-        f"last failure: {reason}"
+        f"✗ Terraform failed in {env_path.name} after {max_attempts} attempts: "
+        f"{reason}. Run `uv run deploy` again to pick up where it stopped."
     )
-    print("Terraform state is left in place. Re-run the same command to resume.")
     return False
 
 
@@ -513,9 +551,9 @@ def run_terraform_destroy(env_path: Path, auto_approve: bool = True) -> bool:
             dropped = _forget_flink_objects(env_path)
             if dropped:
                 print(
-                    f"\nFlink API key is no longer valid (401). Removed {len(dropped)} Flink "
-                    "statement/connection resource(s) from state — they are deleted with the "
-                    "environment. Retrying destroy..."
+                    f"\nThe Flink API key is already deleted. Dropped {len(dropped)} "
+                    "Flink statements and connections from state (they go with the "
+                    "environment). Retrying destroy..."
                 )
                 returncode, output = _run_streaming(destroy_cmd, env_path)
 
@@ -530,7 +568,7 @@ def run_terraform_destroy(env_path: Path, auto_approve: bool = True) -> bool:
 
         return True
 
-    except subprocess.CalledProcessError as e:
+    except subprocess.CalledProcessError:
         print(f"✗ Terraform destroy failed in {env_path.name}")
         return False
     except FileNotFoundError:
